@@ -1,13 +1,18 @@
 /**
  * Passenger Office Lift - Path Calculator
  *
- * Determines the movement path for a lift given:
+ * Determines the optimal movement path for a lift given:
  *   - current floor
  *   - requested floor
  *   - current direction (UP / DOWN)
  *   - optional pending stops
  *
- * Returns the planned stop sequence and total floors moved.
+ * Uses the LOOK (elevator) scheduling algorithm:
+ *   1. Serves all stops in the current movement direction in order (ascending for UP, descending for DOWN).
+ *   2. Reverses direction when no further stops exist in current direction.
+ *   3. Serves remaining stops in the opposite direction (descending for DOWN, ascending for UP).
+ *
+ * Returns structured output with planned stop sequence and total floors moved.
  */
 
 const DIRECTIONS = { UP: "UP", DOWN: "DOWN" };
@@ -15,14 +20,14 @@ const DIRECTIONS = { UP: "UP", DOWN: "DOWN" };
 /**
  * Calculate the lift movement path.
  *
- * @param {number} currentFloor  - Floor the lift is currently on
+ * @param {number} currentFloor   - Floor the lift is currently on
  * @param {number} requestedFloor - Destination floor requested
  * @param {string} direction      - Current direction: "UP" or "DOWN"
  * @param {number[]} pendingStops - Optional array of floors the lift must also visit
  * @returns {{ path: number[], totalFloorsMoved: number }}
  */
 function calculateLiftPath(currentFloor, requestedFloor, direction, pendingStops = []) {
-  // --- Input validation ---
+  // --- Step 1: Input Validation ---
   if (currentFloor === undefined || currentFloor === null || isNaN(Number(currentFloor))) {
     throw new Error("Invalid input: currentFloor must be a number");
   }
@@ -40,12 +45,14 @@ function calculateLiftPath(currentFloor, requestedFloor, direction, pendingStops
     throw new Error("Invalid input: requestedFloor must be an integer");
   }
 
-  const dir = String(direction).toUpperCase();
+  if (typeof direction !== "string") {
+    throw new Error(`Invalid input: direction must be "UP" or "DOWN", got "${direction}"`);
+  }
+  const dir = direction.toUpperCase();
   if (dir !== DIRECTIONS.UP && dir !== DIRECTIONS.DOWN) {
     throw new Error(`Invalid input: direction must be "UP" or "DOWN", got "${direction}"`);
   }
 
-  // Validate pending stops
   if (!Array.isArray(pendingStops)) {
     throw new Error("Invalid input: pendingStops must be an array");
   }
@@ -58,47 +65,63 @@ function calculateLiftPath(currentFloor, requestedFloor, direction, pendingStops
     validStops.push(n);
   }
 
-  // --- BUG 1: Same-floor request causes unnecessary movement ---
-  // Should return [currentFloor] with 0 movement, but instead always proceeds
-  // to build a path even when current == requested.
+  // --- Step 2: Same-Floor & Stop Normalization ---
+  // Combine pending stops with requested floor
+  const allRequestedStops = [...validStops, requestedFloor];
 
-  // --- BUG 2: Stops are processed in raw input order instead of sorted ---
-  // The pending stops should be sorted by floor number relative to direction,
-  // but here we just use them as-is from the input array.
+  // Remove duplicates and exclude current floor (since lift starts at currentFloor)
+  const targetFloors = Array.from(
+    new Set(allRequestedStops.filter((floor) => floor !== currentFloor))
+  );
 
-  // --- Build the stop list ---
-  const allStops = [...validStops, requestedFloor];
-
-  // Separate stops into "ahead" and "behind" relative to current direction
-  const aheadStops = [];
-  const behindStops = [];
-
-  for (const stop of allStops) {
-    if (dir === DIRECTIONS.UP) {
-      if (stop >= currentFloor) {
-        aheadStops.push(stop);
-      } else {
-        behindStops.push(stop);
-      }
-    } else {
-      if (stop <= currentFloor) {
-        aheadStops.push(stop);
-      } else {
-        behindStops.push(stop);
-      }
-    }
+  // If no other floors to visit, lift remains at currentFloor
+  if (targetFloors.length === 0) {
+    return {
+      path: [currentFloor],
+      totalFloorsMoved: 0,
+    };
   }
 
-  // BUG 3: Not sorting the stops — they stay in insertion order
-  // aheadStops and behindStops should be sorted, but we skip that.
+  // --- Step 3 & 4: Separate and Sort Stops by Direction (LOOK Algorithm) ---
+  let inDirectionStops = [];
+  let oppositeDirectionStops = [];
 
-  // Build the path: current floor → ahead stops → behind stops
-  const path = [currentFloor, ...aheadStops, ...behindStops];
+  if (dir === DIRECTIONS.UP) {
+    // Current direction UP:
+    //  - In-direction stops are floors > currentFloor (visited lowest to highest)
+    //  - Opposite-direction stops are floors < currentFloor (visited highest to lowest after turn)
+    inDirectionStops = targetFloors
+      .filter((f) => f > currentFloor)
+      .sort((a, b) => a - b);
+    oppositeDirectionStops = targetFloors
+      .filter((f) => f < currentFloor)
+      .sort((a, b) => b - a);
+  } else {
+    // Current direction DOWN:
+    //  - In-direction stops are floors < currentFloor (visited highest to lowest)
+    //  - Opposite-direction stops are floors > currentFloor (visited lowest to highest after turn)
+    inDirectionStops = targetFloors
+      .filter((f) => f < currentFloor)
+      .sort((a, b) => b - a);
+    oppositeDirectionStops = targetFloors
+      .filter((f) => f > currentFloor)
+      .sort((a, b) => a - b);
+  }
 
-  // --- BUG 4: Total distance calculated as path length instead of floor-by-floor sum ---
-  const totalFloorsMoved = path.length;
+  // --- Step 5: Construct Planned Movement Sequence ---
+  const path = [currentFloor, ...inDirectionStops, ...oppositeDirectionStops];
 
-  return { path, totalFloorsMoved };
+  // --- Step 6: Calculate Total Distance Moved ---
+  let totalFloorsMoved = 0;
+  for (let i = 1; i < path.length; i++) {
+    totalFloorsMoved += Math.abs(path[i] - path[i - 1]);
+  }
+
+  return {
+    path,
+    totalFloorsMoved,
+  };
 }
 
 module.exports = { calculateLiftPath, DIRECTIONS };
+
